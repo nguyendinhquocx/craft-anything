@@ -562,10 +562,18 @@ Every round spends the person's money or quota. One that can't do anything shoul
 - [ ] Hold a coding agent run over SSH to the limit: ask the agent on the other computer what it
       is billed to (its sign-in check, run over ssh) and hold it as a local one. Until then the
       project page, Settings and the feed say the limit doesn't hold it
-- [ ] Send an output bound on OpenAI-compatible services, so an answer can't run past the size
-      its spending hold priced: today only OpenRouter's requests carry one (after it says what a
-      key can afford, clamped to the request's bound), and servers differ on the field
-      (`max_tokens`, `max_completion_tokens`), so each needs checking before it is sent
+- [x] Send an output bound on OpenAI-compatible services, so an answer can't run past the size
+      its spending hold priced: every request to a remote one (OpenAI, Gemini, OpenRouter and any
+      other service) carries the request's bound as `max_tokens` (`max_completion_tokens` at
+      OpenAI's own address), or less once the service says
+      it takes or affords less; a server on this computer or its network gets none, as nothing is
+      held for it. A service that refuses `max_tokens` or names `max_completion_tokens` is asked
+      again with that field; one that says the bound is too large is asked again at the most it
+      states (once), or with no bound when it states none, as its own limit is then under ours;
+      a request too long for the context with the bound counted in is asked again without one,
+      as the room left is under the bound. Each change is learned once per run. Still not held:
+      a service that refuses both fields runs unbounded (a warning is logged), and one that
+      silently ignores `max_tokens` can't be told apart from one that honours it
 - [ ] Check live that the stop fires on a real API-backend build and the message reads well. It
       fired on a local Ollama build (the same built-in loop) after two turns that changed nothing
       in `app/` ("The build stopped after two builder turns changed no files in app/…"); an
@@ -1605,6 +1613,11 @@ Owner: open · Status: in progress
       person is shown "HTTP 503" instead of OpenCode's reason (#1859). Read the typed answer from
       stdout, retry on it, and name its message in the error
       — claimed: justinjohn0306, branch bugfix/r2.2-opencode-503-stdout
+- [ ] OpenCode 2.4+ fills a new private server's model list in stages: empty, then only its own
+      free models, then the person's providers. Discovery took the first non-empty list, so
+      Settings → AI and `ai model` never showed the person's own models (#2876). Ask until the
+      list has stayed the same for a second
+      — claimed: justinjohn0306, branch bugfix/r2.2-opencode-staged-models
 - [x] `docs/opencode.md` says "OpenCode V2" but not where to get it: OpenCode's install script
       and npm's `opencode-ai` give the 1.x line, whose `run` has no `--standalone` (npm's
       `@opencode/cli` is 2.x), so the check before a build
@@ -2106,6 +2119,12 @@ Owner: open · Status: in progress
       `src/bin`-only app. Read those binaries, respect `autobins`, and cover the external-target
       and autobins cases; PR #2717
       — claimed: AlexJoaquimPereira, branch bugfix/r2.7-cargo-src-bin-programs
+- [ ] The Rust + macroquad stack doesn't say how to save the `--screenshot` picture, so local
+      models invent capture calls that don't exist and never pass the check (#2888). Give its
+      steps the recipe: `get_screen_data().export_png(path)` after frame 120, its folder made
+      first (`export_png` panics without it), then exit, and say that `root_ui()` widgets aren't in
+      that picture
+      — claimed: justinjohn0306, branch bugfix/r2.7-macroquad-screenshot
 
 ### R2.8 Clean room means clean room
 Owner: maintainers · Status: in progress
@@ -2890,6 +2909,10 @@ Gaps found while using the app for real projects.
 - [ ] The local builder's core tool list (`LOCAL_BUILDER_CORE`, `crates/ai/src/agent.rs`) names
       `rebuild_words`, `assets_spent` and `assets_note`, which are functions, not tools. Drop them,
       and test that every name in the list is a registered tool (found reviewing #503)
+- [ ] A portable copy (`portable.txt`) or one run with `CRAFT_ANYTHING_CONFIG_DIR` saves its
+      window state (last project, unsent Make request and chat text) to the per-user `app.ron`,
+      shared with the installed app and every other copy (#2893). Save it in that config dir
+      — claimed: justinjohn0306, branch bugfix/r2.9-portable-ui-state
 
 ### R2.10 Pinned builds
 Owner: maintainers · Status: in progress
