@@ -944,7 +944,10 @@ or a target triple). Read the tables the host selects as well as `[dependencies]
 ones for another target out so their libraries aren't taken for installed. `target_env` can be
 the empty string (macOS, for one), and `target_abi` names the ABI (`""` on most targets, `eabihf`
 or `eabi` on embedded ones, `macabi` for Mac Catalyst); read both as known keys so an ABI-gated
-library counts.
+library counts. A literal target triple is the one Cargo builds for, not one rebuilt from the
+host's parts: on `x86_64-unknown-linux-gnu`, `gnueabi` is another target. Keep Cargo's `TARGET`
+from a build script and compare it exactly; a near miss would count another target's library as
+installed.
 
 **A Cargo binary layout the program picker didn't read.** The picker knew `[[bin]]` and
 `src/main.rs` but not Cargo's `src/bin/*.rs` or `src/bin/*/main.rs` discovery. With a shared
@@ -968,6 +971,13 @@ a note, a log line), and test the success path end to end, not just the picking.
 The fix then made the check create `checks/round-N/routes/` first, which made `round-N` exist, and
 `web_site_capture` (which refuses an existing folder) stopped the run. Create a tool's output parent
 right before that tool runs, never a folder that another tool must create itself.
+
+**A column as wide as its longest translation.** A Settings row's title sat in a left-to-right
+layout, where an egui label doesn't wrap, so a long title widened its 280-point column and the
+controls beside it moved with the language: 128 points further right in Georgian (#2857). The
+drop-downs also grew with their selected text. A label in a column of fixed width gets `.wrap()`
+(or `.truncate()`), a drop-down goes through `widgets::combo`, and a layout test compares rects
+across every catalog, not only English and one other.
 
 **A size measured after drawing, used a frame late.** The prompt box's height was measured each
 frame and used to size the feed on the next, so every time it grew or shrank one frame showed it
