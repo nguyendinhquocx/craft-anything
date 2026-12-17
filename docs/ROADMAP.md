@@ -578,6 +578,21 @@ Every round spends the person's money or quota. One that can't do anything shoul
       as the room left is under the bound. Each change is learned once per run. Still not held:
       a service that refuses both fields runs unbounded (a warning is logged), and one that
       silently ignores `max_tokens` can't be told apart from one that honours it
+- [x] Show the plan's usage limits beside a project's time, tokens and cost (#941, first half).
+      Claude Code's `rate_limit_event` (shape read from Claude Code 2.1.332's own message schema:
+      `status`, `rateLimitType`, `utilization`, `resetsAt`, `unifiedWindows`) is read into typed
+      `LimitWindow`s and saved with the builder's turn in `usage.json` as `plan`, so `project_show`
+      gives it to the CLI and MCP; no extra network calls. Agents that report none are said to.
+      Unit tests of the parser, the record and the screen's words, a stand-in Claude Code turn
+      through the worker, a UI smoke test. Not seen live: the stand-in prints the event's shape
+      - claimed: ilijachrchev, branch feature/941-agent-usage
+- [ ] #941, second half: an optional limit the person sets (pause when a window passes N%, at the
+      next turn boundary, with the existing Pause), read from the `plan` the builder last
+      reported. The issue's comments ask a maintainer whether it should wait for a decision
+- [ ] Plan limits from other agents and from questions: only Claude Code's stream is read, and
+      only the builder's turns are saved (a question's turn reports limits too but isn't)
+- [ ] Check live that a real Claude Code subscription build shows its 5-hour and weekly rows
+      left
 - [ ] Check live that the stop fires on a real API-backend build and the message reads well. It
       fired on a local Ollama build (the same built-in loop) after two turns that changed nothing
       in `app/` ("The build stopped after two builder turns changed no files in app/…"); an
@@ -705,6 +720,19 @@ Every round spends the person's money or quota. One that can't do anything shoul
       reaches the commands it runs through Craft Anything, as Codex builds do since #2864, and not
       its own shell commands; it said the limit reached none of them (#2973) — claimed:
       justinjohn0306, branch bugfix/r5.3-codex-limit-note
+
+- [x] #2186: a later build run with no saved session to carry on gets only the stage of the
+      method the project records (`build_stage` in craft.json, version 8: investigate, map, code,
+      compile, test), with the rules; the first build, resumed sessions and a project with no stage
+      get the whole method - claimed: ilijachrchev, branch feature/2186-loop-stages
+- [ ] **decision** (#2186): how the stage moves on. The app's own signals (files changed, build
+      passed, check passed), a typed field in the builder's handoff (#2185's next step), or only the
+      person; and whether a run that ends in the same stage with nothing changed counts as stalled
+- [ ] #2186: let the person see and set a project's stage (a tool, the project screen and the
+      activity log), and give each plan step its own stage once plan steps are typed
+- [ ] #2186: offer each stage its own tools (no study tools in a Code or Compile run), measured
+      with the real registry
+- [ ] #2186: run a live build in a single stage and compare its context use with a whole-method run
 
 ### R5.4 Local models can build
 Owner: open · Status: todo
@@ -862,6 +890,9 @@ been run live.
 - [x] A per-backend request rate in `[[ai.backends]]`, for services that limit requests per
       second or minute (#668): `requests_per_minute`, shared by every conversation on the backend.
       Not run against a live provider — claimed: justinjohn0306, branch `feature/r5.4-requests-per-minute`
+- [x] Respect Stop before a provider turn or an OpenAI-compatible retry sends a request,
+      including turns leaving a request-rate wait; release known-unsent spending holds while
+      retaining reservations for earlier attempts whose cost is unknown
 - [x] Offer `requests_per_minute` in Settings → AI and `ai request-rate` (#668)
       — PR #1841; claimed: rudycelekli, branch feature/r5.4-request-rate-setting
 - [x] Say in the feed when a build is waiting for its turn (#668)
@@ -885,7 +916,9 @@ been run live.
       load or download one the person isn't using (#1434). Prefer the loaded model: `/api/ps`
       (Ollama, FastFlowLM) or LM Studio's `/api/v0/models` (`state: "loaded"`)
       — claimed: jgt87, branch bugfix/r5.4-detect-loaded-model — PR #1437
-- [ ] See why Bionic or LM Studio can't be picked (#140)
+- [x] See why Bionic or LM Studio can't be picked (#140): with LM Studio installed and its server off,
+      Detect says so and what to do (Settings → AI and `ai detect`), and the providers' tab says a
+      model server is found only while it runs — claimed: tanish2k09, branch bugfix/r5.4-lm-studio-server-off
 - [x] Do not select an embedding, ranking or transcription model as a chat backend when a local server has no chat models — claimed: Afloat16, branch bugfix/r5.4-nonchat-model-detection-20261103
 - [x] Recognize specialised model file paths and numeric task-name versions during local chat setup
       — claimed: Afloat16, branch bugfix/r5.4-model-task-identifiers-20261103
@@ -1055,6 +1088,10 @@ Owner: open · Status: todo
 - [ ] A live API-key build (needs a key on the test machine)
 - [x] A Google AI Studio (Gemini API) key is its own choice in Settings → AI and first run (#646):
       the `gemini` backend kind uses Gemini's OpenAI-compatible endpoint and `GEMINI_API_KEY`
+- [x] A key Google rejects says to check the key (#872): Gemini answers a bad key with 400
+      (`API_KEY_INVALID`, "API key not valid"), which `http::status_error` now treats like a 401,
+      and the failure counts as authentication. Body shape from Google's documentation, not checked
+      live — claimed: tanish2k09, branch bugfix/r5.5-gemini-rejected-key
 - [ ] Check a Gemini build live with a real Google AI Studio key (tool calls through the
       OpenAI-compatible endpoint)
 - [x] Failure logs for API-backend stops, like the ones agent CLIs write to `logs/` in the config
@@ -1429,6 +1466,9 @@ Owner: maintainers · Status: in progress
       Files (through the Visual Studio Installer's `ProgramData` instance state or developer
       environment variables, #669, [PR #726](https://github.com/storytold/craft-anything/pull/726))
       — claimed: riyaz, branch `bugfix/r1.6-windows-vs-cpp-tools`
+- [x] Find Unreal Engine and the Epic Games Launcher when a newer launcher installed them (#2980):
+      read its per-install records and the rebuilt launcher's list, not only `LauncherInstalled.dat`
+      — claimed: justinjohn0306, branch `bugfix/2980-new-epic-launcher`
 - [x] Turn off web and capture tools by default in restricted MCP mode (#856, #855).
 - [x] Find a Unity Editor that was added to Unity Hub with "Locate" (#1077): read the Hub's own
       list of editors (`editors-v2.json`, `editors.json`), on macOS and Linux too. Unit-tested with
