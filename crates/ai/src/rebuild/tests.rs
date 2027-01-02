@@ -5329,16 +5329,12 @@ impl Conversation for AsksConsent {
     }
 }
 
-/// #1938: a tool outside the Build tools that needs consent is refused without a card, and the
-/// builder is told that nobody was asked and where a plugin's consent is set, not "the user said no".
-#[test]
-fn a_build_says_why_it_refused_a_tool_that_needs_consent() {
-    let d = tempfile::tempdir().unwrap();
-    let mut ws = Workspace::create(d.path(), "Sim", "Recreate this game", TargetRef::None).unwrap();
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut w = Worker {
+/// A build's worker on `engine`, for the consent tests.
+fn consent_worker(ws: &Workspace, engine: Engine) -> (Worker, std::sync::mpsc::Receiver<RunEvent>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let w = Worker {
         wake: Default::default(),
-        engine: Arc::new(Engine::new(craft_anything_engine::testing::session())),
+        engine: Arc::new(engine),
         tx,
         stop: CancelToken::default(),
         preview: Arc::default(),
@@ -5346,7 +5342,7 @@ fn a_build_says_why_it_refused_a_tool_that_needs_consent() {
         inbox: Inbox::new(ws.inbox_dir()),
         editor: None,
         notes: Arc::default(),
-        feed: Arc::new(Mutex::new(feed::FeedLog::open(&ws))),
+        feed: Arc::new(Mutex::new(feed::FeedLog::open(ws))),
         keys: crate::KeyStore::file_only(ws.root.join("keys.toml")),
         kept_checks: Mutex::default(),
         long_step: Default::default(),
@@ -5358,12 +5354,115 @@ fn a_build_says_why_it_refused_a_tool_that_needs_consent() {
         reset_progress_after_notes: false,
         taken_in_turn: Vec::new(),
     };
+    (w, rx)
+}
+
+/// The project's "Other tools" approval, as the person chose it.
+fn other_tools(ws: &mut Workspace, choice: craft_anything_engine::workspace::Approval) {
+    ws.set_person(|m| {
+        m.approvals.insert(craft_anything_engine::workspace::ActionKind::OtherTools, choice);
+    })
+    .unwrap();
+}
+
+/// #1938: with no way to ask the person, a tool outside the Build tools that needs consent is
+/// refused, and the builder is told that nobody was asked and where a plugin's consent is set.
+#[test]
+fn a_build_says_why_it_refused_a_tool_that_needs_consent() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "Sim", "Recreate this game", TargetRef::None).unwrap();
+    other_tools(&mut ws, craft_anything_engine::workspace::Approval::Ask);
+    let (mut w, _events) = consent_worker(&ws, Engine::new(craft_anything_engine::testing::session()));
     let mut builder = AsksConsent::default();
     w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
     assert_eq!(builder.allowed, ["1"], "the Build tools apply the approval policy themselves");
     let [(id, why)] = &builder.refused[..] else { panic!("{:?}", builder.refused) };
     assert_eq!(id, "2");
     assert!(why.contains("plugin_tool") && why.contains("Nobody was asked") && why.contains("`consent`"), "{why}");
+}
+
+/// #1938: "Other tools" set to Allow runs a plugin's tool that needs consent without a card, and
+/// Refuse refuses it, naming the setting.
+#[test]
+fn a_build_follows_the_other_tools_approval_for_a_tool_that_needs_consent() {
+    use craft_anything_engine::workspace::Approval;
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "Sim", "Recreate this game", TargetRef::None).unwrap();
+    other_tools(&mut ws, Approval::Allow);
+    let (mut w, _events) = consent_worker(&ws, Engine::new(craft_anything_engine::testing::session()));
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    assert_eq!(builder.allowed, ["1", "2"], "allowed by the project");
+    other_tools(&mut ws, Approval::Refuse);
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    let [(id, why)] = &builder.refused[..] else { panic!("{:?}", builder.refused) };
+    assert!(id == "2" && why.contains("plugin_tool") && why.contains("other_tools"), "{why}");
+
+    // Changed during the turn from another copy of the project (the app's page): the build's own
+    // copy still says Allow, and the saved Refuse is what counts.
+    other_tools(&mut ws, Approval::Allow);
+    other_tools(&mut Workspace::open(&ws.root).unwrap(), Approval::Refuse);
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    assert_eq!(builder.allowed, ["1"], "the saved choice, not this run's copy");
+}
+
+/// #1938: in Auto mode, whose default refuses other tools, a tool the person always allowed in the
+/// project still runs; only a Refuse they chose overrides it.
+#[test]
+fn auto_modes_default_keeps_a_tool_the_person_always_allowed() {
+    use craft_anything_engine::workspace::Approval;
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "Sim", "Recreate this game", TargetRef::None).unwrap();
+    ws.set_person(|m| m.allowed_actions.push("tool:plugin_tool".into())).unwrap();
+    let engine = Engine::new(craft_anything_engine::testing::session());
+    engine.session().settings.auto_mode = true;
+    engine.session().ext.insert(Arc::new(InboxDir(ws.inbox_dir())));
+    let (mut w, _events) = consent_worker(&ws, engine);
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    assert_eq!(builder.allowed, ["1", "2"], "always allowed here, without a card");
+    other_tools(&mut ws, Approval::Refuse);
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    assert_eq!(builder.allowed, ["1"], "a chosen Refuse still refuses it");
+}
+
+/// #1938: a build on an API model asks the person on a card before a plugin's tool that needs
+/// consent, as a coding-agent build does, and runs it when they allow it.
+#[test]
+fn a_build_asks_the_person_before_a_plugins_tool_that_needs_consent() {
+    let d = tempfile::tempdir().unwrap();
+    let mut ws = Workspace::create(d.path(), "Sim", "Recreate this game", TargetRef::None).unwrap();
+    other_tools(&mut ws, craft_anything_engine::workspace::Approval::Ask);
+    let engine = Engine::new(craft_anything_engine::testing::session());
+    engine.session().ext.insert(Arc::new(InboxDir(ws.inbox_dir())));
+    let (mut w, events) = consent_worker(&ws, engine);
+    let inbox = Inbox::new(ws.inbox_dir());
+    // The person answers only a card the build delivered, as the app and the CLI do: the build's
+    // own loop is the one waiting, so it has to relay the card first.
+    let person = std::thread::spawn(move || {
+        while let Ok(e) = events.recv_timeout(std::time::Duration::from_secs(10)) {
+            if let RunEvent::Ask(r) = e
+                && r.kind == craft_anything_engine::inbox::RequestKind::Approval
+            {
+                inbox.answer(&r.id, &Answer { allow: Some(true), ..Default::default() }).unwrap();
+                return Some(r.title);
+            }
+        }
+        // Never delivered: say no in the inbox itself, so the build stops waiting and the test fails.
+        for r in inbox.pending() {
+            inbox.answer(&r.id, &Answer { allow: Some(false), ..Default::default() }).unwrap();
+        }
+        None
+    });
+    let mut builder = AsksConsent::default();
+    w.turn(&mut ws, &mut builder, "Build it.", true, None).unwrap();
+    let title = person.join().unwrap().expect("the card reached the person");
+    assert!(title.contains("plugin_tool"), "the card names the tool: {title}");
+    assert_eq!(builder.allowed, ["1", "2"], "allowed on the card, so it runs");
+    assert!(builder.refused.is_empty(), "{:?}", builder.refused);
 }
 
 /// A later request's run, reading the project from disk, reminds only a builder that never

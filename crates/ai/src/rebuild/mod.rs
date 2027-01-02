@@ -2305,13 +2305,48 @@ impl Worker {
                 match &e {
                     AgentEvent::TextDelta { text } => reply.push_str(text),
                     // Our own loop asks before tools that need consent. The Build tools are the
-                    // builder's job (they apply the approval policy themselves); nothing else runs.
-                    AgentEvent::ConsentNeeded { call_id, tool, .. } => {
+                    // builder's job (they apply the approval policy themselves); anything else,
+                    // such as a plugin's tool, follows the project's "Other tools" approval:
+                    // Ask puts a card in front of the person, as a coding-agent build does through
+                    // our MCP server (#1938).
+                    AgentEvent::ConsentNeeded { call_id, tool, explanation, .. } => {
+                        use craft_anything_engine::workspace::{ActionKind, Approval};
+                        let other = ActionKind::OtherTools;
+                        let auto_mode = self.engine.session().settings.auto_mode;
                         if self.engine.registry().get(tool).is_some_and(|s| s.toolset == craft_anything_engine::Toolset::Build) {
                             agent.answer_consent(call_id, true);
                         } else {
-                            // Nobody was asked: say so, or the model invents a reason (#1938).
-                            agent.refuse_consent(call_id, &format!("{tool}: {BUILD_REFUSES_CONSENT}."));
+                            // The choice as saved now: the person may have changed it during this
+                            // turn, and this run's copy of the project is older.
+                            match Workspace::open(&ws.root).map(|w| w.manifest) {
+                                Err(_) => agent.refuse_consent(call_id, &format!("{tool}: {BUILD_REFUSES_CONSENT}.")),
+                                Ok(saved) => {
+                                    let chosen = saved.approvals.contains_key(&other);
+                                    let remembered = saved.allowed_actions.contains(&format!("tool:{tool}"));
+                                    match saved.approval(other, auto_mode) {
+                                        Approval::Allow => agent.answer_consent(call_id, true),
+                                        // Auto mode's default doesn't undo a tool the person always allowed here.
+                                        Approval::Refuse if chosen || !remembered => {
+                                            let why = craft_anything_engine::tools::interaction_tools::refusal(other, chosen);
+                                            agent.refuse_consent(call_id, &format!("{tool}: {why}"));
+                                        }
+                                        Approval::Refuse | Approval::Ask => {
+                                            let (engine, stop) = (self.engine.clone(), self.stop.clone());
+                                            match craft_anything_engine::inbox::ask_consent(&engine, tool, explanation, &|| stop.is_cancelled(), &mut || {
+                                                self.relay_inbox()
+                                            }) {
+                                                Ok(Some(true)) => agent.answer_consent(call_id, true),
+                                                Ok(Some(false)) if stop.is_cancelled() => {
+                                                    agent.refuse_consent(call_id, &format!("{tool}: the build was stopped before the person answered."))
+                                                }
+                                                Ok(Some(false)) => agent.refuse_consent(call_id, &format!("{tool}: {BUILD_CONSENT_DECLINED}")),
+                                                // Nobody was asked: say so, or the model invents a reason.
+                                                _ => agent.refuse_consent(call_id, &format!("{tool}: {BUILD_REFUSES_CONSENT}.")),
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     // Decided on the tool's own id (its CLI and `mcp__…__` names included).
@@ -2554,9 +2589,13 @@ fn run_outcome(result: Result<Result<String, ToolError>, Box<dyn std::any::Any +
 }
 
 /// What a builder on an API model is told when it calls a tool that needs consent outside the
-/// Build tools: the build refuses those itself, without asking the person (#1938).
-pub const BUILD_REFUSES_CONSENT: &str = "Nobody was asked: a build doesn't run tools that need the person's consent, so this one didn't run. \
+/// Build tools and the person couldn't be asked (the run has no inbox, or asking failed).
+pub const BUILD_REFUSES_CONSENT: &str = "Nobody was asked: this run couldn't ask the person for consent, so this tool didn't run. \
 For a plugin's tool, the plugin's `consent` setting in the person's config.toml decides whether it needs consent";
+
+/// What a builder is told when the person was asked and didn't allow it: a no, or no answer in time.
+pub const BUILD_CONSENT_DECLINED: &str =
+    "the person declined this action, or didn't answer in time. Continue without it, or explain why it's needed and ask again.";
 
 /// Checks in a row that may find the build not working before the run stops and asks for a new
 /// request. Each "Try again" used to start another `max_rounds` of checks, with nothing counting
